@@ -27,3 +27,19 @@ export function adherenceStats(drugs, logs, now = new Date()) {
   const percent = due === 0 ? null : Math.round((taken / due) * 100);
   return { due, taken, missed: due - taken, percent };
 }
+
+// Every dose due so far with its latest status, newest first.
+// A dose with no log counts as missed.
+export function doseHistory(drugs, logs, now = new Date()) {
+  const latest = latestStatuses(logs);
+  const rows = [];
+  for (const drug of drugs) {
+    for (const dose of dosesUpTo(drug, now)) {
+      const entry = latest[`${dose.drugId}|${dose.date}|${dose.scheduledTime}`];
+      rows.push({ ...dose, status: entry ? entry.status : "missed" });
+    }
+  }
+  return rows.sort((a, b) =>
+    (b.date + b.scheduledTime).localeCompare(a.date + a.scheduledTime)
+  );
+}
