@@ -1,169 +1,161 @@
 
-import { useState, useEffect } from "react";
-import {
-  collection,
-  addDoc,
-  getDocs,
-} from "firebase/firestore";
-import { db } from "./firebase";
+import { useState, useEffect, useCallback } from "react";
+
+import { getDrugs, getDoseLogs, markDose } from "./db";
+
+import AddDrugForm from "./AddDrugForm";
+import TodaySchedule from "./TodaySchedule";
+import History from "./History";
+import Reminders from "./DoseReminders";
 
 export default function App() {
-  const [name, setName] = useState("");
-  const [dosage, setDosage] = useState("");
-  const [times, setTimes] = useState(1);
-  const [duration, setDuration] = useState(1);
-  const [medicines, setMedicines] = useState([]);
-  const[error, setError] = useState("");
-  const[saving,setSaving] = useState(false);
+  const [drugs, setDrugs] = useState([]);
+  const [doseLogs, setDoseLogs] = useState([]);
+  const [activeTab, setActiveTab] = useState("today");
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
 
-  const medicineRef = collection(db, "medications");
+  const loadData = useCallback(async () => {
+    try {
+      setError("");
 
-  async function loadMedicines() {
-    const snapshot = await getDocs(medicineRef);
+      const [drugData, logData] = await Promise.all([
+        getDrugs(),
+        getDoseLogs(),
+      ]);
 
-    const data = snapshot.docs.map((doc) => ({
-      id: doc.id,
-      ...doc.data(),
-    }));
-
-    setMedicines(data);
-  }
-
-  
-async function addMedicine(e) {
-  e.preventDefault();
-  setSaving(true);
-  setError("");
-
-  try {
-    await addDoc(medicineRef, {
-      name,
-      dosage,
-      timesPerDay: Number(times),
-      durationDays: Number(duration),
-      createdAt: new Date().toISOString(),
-    });
-
-    setName("");
-    setDosage("");
-
-    await loadMedicines();
-  } catch (error) {
-    console.error(error);
-    setError(error.message);
-  }
-  finally {
-    setSaving(false);
-  }
-}
-
+      setDrugs(drugData);
+      setDoseLogs(logData);
+    } catch (err) {
+      console.error("Error loading data:", err);
+      setError(err.message || "Could not load your medications.");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    loadMedicines();
-  }, []);
+    loadData();
+  }, [loadData]);
+
+  async function handleMarkDose(
+    drugId,
+    scheduledTime,
+    status,
+    drugName
+  ) {
+    try {
+      await markDose(
+        drugId,
+        scheduledTime,
+        status,
+        drugName
+      );
+
+      await loadData();
+    } catch (err) {
+      console.error("Error marking dose:", err);
+      setError(err.message || "Could not update dose.");
+    }
+  }
 
   return (
     <div className="min-h-screen bg-offwhite p-6">
-      <header className="mb-8">
+
+      {/* Header */}
+      <header className="mx-auto mb-6 max-w-3xl">
         <h1 className="text-3xl font-bold text-teal">
           DoseMate
         </h1>
+
         <p className="text-slate">
           Your personal medication tracker
         </p>
       </header>
 
-      <div className="mx-auto max-w-xl">
-        <form
-          onSubmit={addMedicine}
-          className="rounded-2xl bg-white p-6 shadow"
-        >
-          <h2 className="mb-4 text-xl font-bold">
-            Add medication
-          </h2>
-          {error && (
-  <p className="mb-3 text-red-600">
-    Error: {error}
-  </p>
-)}
+      <main className="mx-auto max-w-3xl">
 
-          <input
-            className="mb-3 w-full rounded-lg border p-3"
-            placeholder="Drug name"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            required
-          />
+        {/* Reminders remain active outside the tabs */}
+        <Reminders />
 
-          <input
-            className="mb-3 w-full rounded-lg border p-3"
-            placeholder="Dosage (e.g. 500 mg)"
-            value={dosage}
-            onChange={(e) => setDosage(e.target.value)}
-            required
-          />
+        {/* Error message */}
+        {error && (
+          <div className="mb-4 rounded-lg bg-red-100 p-3 text-red-700">
+            {error}
+          </div>
+        )}
 
-          <label className="block mb-2">
-            Times per day
-          </label>
+        {/* Navigation tabs */}
+        <div className="mb-6 flex flex-wrap gap-2">
 
-          <input
-            type="number"
-            min="1"
-            max="10"
-            className="mb-3 w-full rounded-lg border p-3"
-            value={times}
-            onChange={(e) => setTimes(e.target.value)}
-          />
+          <button
+            onClick={() => setActiveTab("today")}
+            className={`rounded-lg px-5 py-3 font-semibold ${
+              activeTab === "today"
+                ? "bg-teal text-white"
+                : "bg-white text-slate"
+            }`}
+          >
+            Today
+          </button>
 
-          <label className="block mb-2">
-            Duration (days)
-          </label>
+          <button
+            onClick={() => setActiveTab("add")}
+            className={`rounded-lg px-5 py-3 font-semibold ${
+              activeTab === "add"
+                ? "bg-teal text-white"
+                : "bg-white text-slate"
+            }`}
+          >
+            Add Drug
+          </button>
 
-          <input
-            type="number"
-            min="1"
-            className="mb-4 w-full rounded-lg border p-3"
-            value={duration}
-            onChange={(e) => setDuration(e.target.value)}
-          />
+          <button
+            onClick={() => setActiveTab("history")}
+            className={`rounded-lg px-5 py-3 font-semibold ${
+              activeTab === "history"
+                ? "bg-teal text-white"
+                : "bg-white text-slate"
+            }`}
+          >
+            History
+          </button>
 
-         <button
-  type="submit"
-  disabled={saving}
-  className="w-full rounded-lg bg-teal p-3 font-bold text-white disabled:opacity-50"
->
-  {saving ? "Saving..." : "Save medication"}
-</button>
-        </form>
+        </div>
 
-        <section className="mt-8">
-          <h2 className="mb-4 text-xl font-bold">
-            My medications
-          </h2>
+        {/* Loading state */}
+        {loading ? (
+          <div className="rounded-xl bg-white p-6 text-center">
+            Loading your medications...
+          </div>
+        ) : (
 
-          {medicines.map((medicine) => (
-            <div
-              key={medicine.id}
-              className="mb-3 rounded-xl bg-mint p-4"
-            >
-              <h3 className="font-bold text-slate">
-                {medicine.name}
-              </h3>
+          <>
+            {/* Today tab */}
+            {activeTab === "today" && (
+              <TodaySchedule
+                drugs={drugs}
+                doseLogs={doseLogs}
+                onMark={handleMarkDose}
+              />
+            )}
 
-              <p>{medicine.dosage}</p>
+            {/* Add Drug tab */}
+            {activeTab === "add" && (
+              <AddDrugForm
+                onDrugAdded={loadData}
+              />
+            )}
 
-              <p>
-                {medicine.timesPerDay} times daily
-              </p>
+            {/* History tab */}
+            {activeTab === "history" && (
+              <History />
+            )}
+          </>
 
-              <p>
-                {medicine.durationDays} days
-              </p>
-            </div>
-          ))}
-        </section>
-      </div>
+        )}
+
+      </main>
     </div>
   );
 }
