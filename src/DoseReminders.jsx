@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { getDrugs, getDoseLogs } from "./db.js";
-import { dueDoses, doseKey, isTaken } from "./Reminders.js";
+import { dueDoses, doseKey, isTaken } from "./reminders.js";
 
 const CHECK_EVERY_MS = 30 * 1000;
 
