@@ -1,33 +1,88 @@
-
 import { useState } from "react";
 import { addDrug } from "./db";
+import { dailyPattern, dateKey, planDoses, timeKey } from "./schedule.js";
+
+// The current time rounded up to the next 5 minutes, as HH:MM
+function nextFiveMinutes() {
+  const d = new Date();
+  d.setMinutes(Math.ceil((d.getMinutes() + 1) / 5) * 5, 0, 0);
+  return timeKey(d);
+}
+
+// n times spread evenly through the day, starting at `first`
+function evenTimes(first, n) {
+  const [h, m] = first.split(":").map(Number);
+  const gap = Math.round(1440 / n / 5) * 5;
+  return Array.from({ length: n }, (_, i) => {
+    const mins = (h * 60 + m + i * gap) % 1440;
+    const hh = String(Math.floor(mins / 60)).padStart(2, "0");
+    const mm = String(mins % 60).padStart(2, "0");
+    return `${hh}:${mm}`;
+  });
+}
 
 export default function AddDrugForm({ onDrugAdded }) {
   const [name, setName] = useState("");
   const [dosage, setDosage] = useState("");
   const [times, setTimes] = useState(1);
+  const [doseTimes, setDoseTimes] = useState(() => [nextFiveMinutes()]);
   const [duration, setDuration] = useState(1);
+  const [startDate, setStartDate] = useState(() => dateKey());
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
 
+  function changeCount(value) {
+    setTimes(value);
+    const n = Number(value);
+    if (Number.isInteger(n) && n >= 1 && n <= 10) {
+      setDoseTimes((prev) => (prev.length === n ? prev : evenTimes(prev[0], n)));
+    }
+  }
+
+  function changeDoseTime(index, value) {
+    setDoseTimes((prev) => prev.map((t, i) => (i === index ? value : t)));
+  }
+
   async function handleSubmit(e) {
     e.preventDefault();
-
-    setSaving(true);
     setError("");
 
+    if (new Set(doseTimes).size !== doseTimes.length) {
+      setError("Each dose needs a different time.");
+      return;
+    }
+
+    const drug = {
+      doseTimes: dailyPattern({ doseTimes }),
+      durationDays: Number(duration),
+      startDate,
+    };
+
+    // Do not save a course whose first dose is already over
+    const first = planDoses(drug)[0];
+    if (first && first.endAt <= Date.now()) {
+      setError(
+        "The first dose time has already passed. Choose a later time or start tomorrow."
+      );
+      return;
+    }
+
+    setSaving(true);
     try {
       await addDrug({
-        name,
-        dosage,
-        timesPerDay: Number(times),
-        durationDays: Number(duration),
+        name: name.trim(),
+        dosage: dosage.trim(),
+        doseTimes: drug.doseTimes,
+        durationDays: drug.durationDays,
+        startDate,
       });
 
       setName("");
       setDosage("");
       setTimes(1);
+      setDoseTimes([nextFiveMinutes()]);
       setDuration(1);
+      setStartDate(dateKey());
 
       if (onDrugAdded) {
         await onDrugAdded();
@@ -41,19 +96,10 @@ export default function AddDrugForm({ onDrugAdded }) {
   }
 
   return (
-    <form
-      onSubmit={handleSubmit}
-      className="rounded-2xl bg-white p-6 shadow"
-    >
-      <h2 className="mb-4 text-xl font-bold">
-        Add medication
-      </h2>
+    <form onSubmit={handleSubmit} className="rounded-2xl bg-white p-6 shadow">
+      <h2 className="mb-4 text-xl font-bold text-slate">Add medication</h2>
 
-      {error && (
-        <p className="mb-3 text-red-600">
-          Error: {error}
-        </p>
-      )}
+      {error && <p className="mb-3 text-red-600">Error: {error}</p>}
 
       <input
         className="mb-3 w-full rounded-lg border p-3"
@@ -71,30 +117,58 @@ export default function AddDrugForm({ onDrugAdded }) {
         required
       />
 
-      <label className="mb-2 block">
-        Times per day
-      </label>
-
+      <label className="mb-2 block text-slate">Times per day</label>
       <input
         type="number"
         min="1"
         max="10"
         className="mb-3 w-full rounded-lg border p-3"
         value={times}
-        onChange={(e) => setTimes(e.target.value)}
+        onChange={(e) => changeCount(e.target.value)}
         required
       />
 
-      <label className="mb-2 block">
-        Duration (days)
-      </label>
+      <p className="mb-2 text-slate">Dose times (as prescribed)</p>
+      {doseTimes.map((time, index) => (
+        <div key={index} className="mb-2 flex items-center gap-3">
+          <label className="w-28 text-sm text-slate" htmlFor={`dose-time-${index}`}>
+            {index === 0 ? "Dose 1 (first)" : `Dose ${index + 1}`}
+          </label>
+          <input
+            id={`dose-time-${index}`}
+            type="time"
+            className="w-full rounded-lg border p-3"
+            value={time}
+            onChange={(e) => changeDoseTime(index, e.target.value)}
+            required
+          />
+        </div>
+      ))}
+      <button
+        type="button"
+        onClick={() => setDoseTimes((prev) => evenTimes(prev[0], prev.length))}
+        className="mb-3 text-sm font-semibold text-teal"
+      >
+        Space the doses evenly from dose 1
+      </button>
 
+      <label className="mb-2 block text-slate">Duration (days)</label>
       <input
         type="number"
         min="1"
-        className="mb-4 w-full rounded-lg border p-3"
+        className="mb-3 w-full rounded-lg border p-3"
         value={duration}
         onChange={(e) => setDuration(e.target.value)}
+        required
+      />
+
+      <label className="mb-2 block text-slate">Start date (day of the first dose)</label>
+      <input
+        type="date"
+        min={dateKey()}
+        className="mb-4 w-full rounded-lg border p-3"
+        value={startDate}
+        onChange={(e) => setStartDate(e.target.value)}
         required
       />
 
