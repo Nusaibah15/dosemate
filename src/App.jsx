@@ -1,4 +1,3 @@
-
 import { useState, useEffect, useCallback } from "react";
 
 import { getDrugs, getDoseLogs, markDose } from "./db";
@@ -38,25 +37,24 @@ export default function App() {
     loadData();
   }, [loadData]);
 
-  async function handleMarkDose(
-    drugId,
-    scheduledTime,
-    status,
-    drugName
-  ) {
+  async function handleMarkDose(dose, status, snoozeMinutes) {
     try {
-      await markDose(
-        drugId,
-        scheduledTime,
-        status,
-        drugName
-      );
+      await markDose(dose.drugId, dose.scheduledTime, status, dose.drugName, {
+        date: dose.date,
+        snoozeMinutes,
+      });
 
       await loadData();
     } catch (err) {
       console.error("Error marking dose:", err);
       setError(err.message || "Could not update dose.");
     }
+  }
+
+  // After saving a drug, reload and show its doses on the Today tab
+  async function handleDrugAdded() {
+    await loadData();
+    setActiveTab("today");
   }
 
   return (
@@ -76,7 +74,7 @@ export default function App() {
       <main className="mx-auto max-w-3xl">
 
         {/* Reminders remain active outside the tabs */}
-        <Reminders />
+        <Reminders drugs={drugs} doseLogs={doseLogs} />
 
         {/* Error message */}
         {error && (
@@ -143,7 +141,7 @@ export default function App() {
             {/* Add Drug tab */}
             {activeTab === "add" && (
               <AddDrugForm
-                onDrugAdded={loadData}
+                onDrugAdded={handleDrugAdded}
               />
             )}
 

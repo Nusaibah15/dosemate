@@ -1,31 +1,44 @@
 import { useMemo } from "react";
-import { todaysDoses } from "./schedule";
-import DoseCard from "./DoseCard";
+import { todaysDoses, nextDose, doseKey } from "./schedule.js";
+import { latestLogs, doseState } from "./adherence.js";
+import useNow from "./useNow.js";
+import DrugCard from "./DrugCard.jsx";
 
 export default function TodaySchedule({ drugs, doseLogs, onMark }) {
-  const doses = useMemo(() => {
-    return todaysDoses(drugs);
-  }, [drugs]);
+  const now = useNow();
 
-  function getDoseStatus(dose) {
-    const log = doseLogs.find(
-      (item) =>
-        item.drugId === dose.drugId &&
-        item.scheduledTime === dose.scheduledTime &&
-        item.date === dose.date
-    );
+  // One card per drug that has doses today or doses still to come
+  const cards = useMemo(() => {
+    const latest = latestLogs(doseLogs);
+    const doses = todaysDoses(drugs, now).map((dose) => {
+      const entry = latest[doseKey(dose)];
+      return {
+        ...dose,
+        state: doseState(dose, entry, now),
+        snoozeUntil: entry?.snoozeUntil ?? null,
+      };
+    });
 
-    return log?.status || "";
-  }
+    return drugs
+      .map((drug) => ({
+        drug,
+        doses: doses.filter((dose) => dose.drugId === drug.id),
+        next: nextDose(drug, now),
+      }))
+      .filter((card) => card.doses.length > 0 || card.next)
+      .sort((a, b) => a.drug.name.localeCompare(b.drug.name));
+  }, [drugs, doseLogs, now]);
 
-  if (doses.length === 0) {
+  if (cards.length === 0) {
     return (
       <div className="rounded-xl bg-white p-6 text-center shadow-sm">
         <h3 className="font-bold text-slate">
-          No doses scheduled today
+          {drugs.length === 0 ? "No medications yet" : "All courses finished"}
         </h3>
         <p className="mt-2 text-sm text-gray-500">
-          Add a medication to start tracking your doses.
+          {drugs.length === 0
+            ? "Add a medication to start tracking your doses."
+            : "Add a new medication to keep tracking."}
         </p>
       </div>
     );
@@ -33,15 +46,15 @@ export default function TodaySchedule({ drugs, doseLogs, onMark }) {
 
   return (
     <section>
-      <h2 className="mb-4 text-xl font-bold text-slate">
-        Today's schedule
-      </h2>
+      <h2 className="mb-4 text-xl font-bold text-slate">Today's schedule</h2>
 
-      {doses.map((dose, index) => (
-        <DoseCard
-          key={`${dose.drugId}-${dose.scheduledTime}-${index}`}
-          dose={dose}
-          status={getDoseStatus(dose)}
+      {cards.map((card) => (
+        <DrugCard
+          key={card.drug.id}
+          drug={card.drug}
+          doses={card.doses}
+          next={card.next}
+          now={now}
           onMark={onMark}
         />
       ))}

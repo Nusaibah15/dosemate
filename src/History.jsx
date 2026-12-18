@@ -1,17 +1,27 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { getDrugs, getDoseLogs } from "./db.js";
 import { adherenceStats, doseHistory } from "./adherence.js";
+import { addedLabel, formatDate, formatTime } from "./format.js";
+import useNow from "./useNow.js";
 
 const STATUS_STYLES = {
-  taken: "bg-[#0F766E] text-white",
-  missed: "bg-[#F97316] text-white",
-  snoozed: "bg-white text-[#0F172A]",
+  taken: "bg-teal text-white",
+  missed: "bg-orange text-slate",
+  snoozed: "bg-mint text-slate",
+  due: "border border-orange bg-white text-slate",
+};
+
+const STATUS_LABELS = {
+  taken: "Taken",
+  missed: "Missed",
+  snoozed: "Snoozed",
+  due: "Pending",
 };
 
 function AdherenceBadge({ percent, taken, due }) {
   return (
-    <div className="mb-4 rounded-2xl bg-[#0F766E] p-6 text-center text-white shadow">
-      <p className="text-sm">Adherence</p>
+    <div className="mb-4 rounded-2xl bg-teal p-6 text-center text-white shadow">
+      <p className="text-sm">Overall adherence</p>
       <p className="text-4xl font-bold">
         {percent === null ? "No doses due yet" : `${percent}%`}
       </p>
@@ -26,20 +36,48 @@ function AdherenceBadge({ percent, taken, due }) {
 
 function HistoryRow({ dose }) {
   return (
-    <div className="mb-2 flex items-center justify-between rounded-xl bg-[#CCFBF1] p-3">
-      <div>
-        <p className="font-bold text-[#0F172A]">
-          {dose.drugName} <span className="font-normal">{dose.dosage}</span>
-        </p>
-        <p className="text-sm text-[#0F172A]">
-          {dose.date} at {dose.scheduledTime}
+    <div className="flex items-center justify-between border-t border-gray-100 py-2 first:border-t-0">
+      <p className="text-sm text-slate">
+        {formatDate(dose.date)}, {formatTime(dose.scheduledTime)}
+      </p>
+      <span
+        className={`rounded-full px-3 py-1 text-sm font-semibold ${STATUS_STYLES[dose.status]}`}
+      >
+        {STATUS_LABELS[dose.status]}
+      </span>
+    </div>
+  );
+}
+
+// One box per drug with its own adherence and its doses, newest first
+function DrugHistory({ drug, rows, stats }) {
+  return (
+    <div className="mb-4 rounded-2xl border-l-4 border-teal bg-white p-4 shadow-sm">
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <h3 className="text-lg font-bold text-slate">{drug.name}</h3>
+          <p className="text-sm text-slate">{drug.dosage}</p>
+        </div>
+        <p className="text-right text-sm font-semibold text-teal">
+          {stats.percent === null ? "—" : `${stats.percent}%`}
+          <span className="block text-xs font-normal text-gray-500">
+            {stats.taken} of {stats.due} taken
+          </span>
         </p>
       </div>
-      <span
-        className={`rounded-full px-3 py-1 text-sm font-bold ${STATUS_STYLES[dose.status]}`}
-      >
-        {dose.status}
-      </span>
+
+      <div className="mt-2 h-2 rounded-full bg-mint">
+        <div
+          className="h-2 rounded-full bg-teal"
+          style={{ width: `${stats.percent ?? 0}%` }}
+        />
+      </div>
+
+      <p className="mb-2 mt-2 text-xs text-gray-500">Added {addedLabel(drug)}</p>
+
+      {rows.map((dose) => (
+        <HistoryRow key={`${dose.date}-${dose.scheduledTime}`} dose={dose} />
+      ))}
     </div>
   );
 }
@@ -49,6 +87,7 @@ export default function History({ refreshKey = 0 }) {
   const [logs, setLogs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const now = useNow(60000);
 
   useEffect(() => {
     let active = true;
@@ -74,28 +113,36 @@ export default function History({ refreshKey = 0 }) {
     };
   }, [refreshKey]);
 
-  const stats = adherenceStats(drugs, logs);
-  const rows = doseHistory(drugs, logs);
+  const stats = useMemo(() => adherenceStats(drugs, logs, now), [drugs, logs, now]);
+
+  // Only drugs that already have a dose due appear here
+  const sections = useMemo(() => {
+    const rows = doseHistory(drugs, logs, now);
+    return drugs
+      .map((drug) => ({
+        drug,
+        rows: rows.filter((row) => row.drugId === drug.id),
+        stats: stats.perDrug[drug.id],
+      }))
+      .filter((section) => section.rows.length > 0)
+      .sort((a, b) => a.drug.name.localeCompare(b.drug.name));
+  }, [drugs, logs, now, stats]);
 
   return (
     <section className="mt-4">
-      <h2 className="mb-4 text-xl font-bold text-[#0F172A]">History</h2>
-      {loading && <p className="text-[#0F172A]">Loading...</p>}
+      <h2 className="mb-4 text-xl font-bold text-slate">History</h2>
+      {loading && <p className="text-slate">Loading...</p>}
       {error && <p className="mb-3 text-red-600">Error: {error}</p>}
       {!loading && !error && (
         <>
-          <AdherenceBadge
-            percent={stats.percent}
-            taken={stats.taken}
-            due={stats.due}
-          />
-          {rows.length === 0 && (
-            <p className="text-[#0F172A]">No doses to show yet.</p>
-          )}
-          {rows.map((dose) => (
-            <HistoryRow
-              key={`${dose.drugId}-${dose.date}-${dose.scheduledTime}`}
-              dose={dose}
+          <AdherenceBadge percent={stats.percent} taken={stats.taken} due={stats.due} />
+          {sections.length === 0 && <p className="text-slate">No doses to show yet.</p>}
+          {sections.map((section) => (
+            <DrugHistory
+              key={section.drug.id}
+              drug={section.drug}
+              rows={section.rows}
+              stats={section.stats}
             />
           ))}
         </>

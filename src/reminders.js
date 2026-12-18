@@ -1,25 +1,32 @@
-import { todaysDoses } from "./schedule.js";
+import { todaysDoses, doseKey } from "./schedule.js";
+import { latestLogs, doseState } from "./adherence.js";
 
-export function doseKey(dose) {
-  return `${dose.drugId}|${dose.date}|${dose.scheduledTime}`;
-}
+// Reminders to show right now. There are two kinds:
+//   "due"    - a dose time arrived in the last few minutes
+//   "snooze" - a snooze ended in the last few minutes and the dose is still open
+// `notified` remembers what was already shown, so nothing repeats.
+export function remindersDue(drugs, logs, now = new Date(), notified = new Set(), windowMinutes = 5) {
+  const t = now.getTime();
+  const windowMs = windowMinutes * 60 * 1000;
+  const latest = latestLogs(logs);
+  const reminders = [];
 
-// Doses whose time passed within the last few minutes and are not yet notified
-export function dueDoses(drugs, now = new Date(), notified = new Set(), windowMinutes = 5) {
-  const nowMin = now.getHours() * 60 + now.getMinutes();
-  return todaysDoses(drugs, now).filter((dose) => {
-    const [h, m] = dose.scheduledTime.split(":").map(Number);
-    const diff = nowMin - (h * 60 + m);
-    return diff >= 0 && diff <= windowMinutes && !notified.has(doseKey(dose));
-  });
-}
+  for (const dose of todaysDoses(drugs, now)) {
+    const entry = latest[doseKey(dose)];
+    if (doseState(dose, entry, now) !== "due") continue;
 
-export function isTaken(logs, dose) {
-  return logs.some(
-    (l) =>
-      l.drugId === dose.drugId &&
-      l.date === dose.date &&
-      l.scheduledTime === dose.scheduledTime &&
-      l.status === "taken"
-  );
+    const key = doseKey(dose);
+    if (t - dose.dueAt <= windowMs && !notified.has(key)) {
+      reminders.push({ key, dose, kind: "due" });
+    }
+
+    if (entry?.status === "snoozed" && entry.snoozeUntil) {
+      const sinceSnoozeEnded = t - entry.snoozeUntil;
+      const snoozeKey = `${key}|${entry.snoozeUntil}`;
+      if (sinceSnoozeEnded >= 0 && sinceSnoozeEnded <= windowMs && !notified.has(snoozeKey)) {
+        reminders.push({ key: snoozeKey, dose, kind: "snooze" });
+      }
+    }
+  }
+  return reminders;
 }
